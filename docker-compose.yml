@@ -1,0 +1,82 @@
+version: '3.9'
+
+services:
+  # ─────────────────────────────────────────────────────────
+  #  PostgreSQL Database
+  # ─────────────────────────────────────────────────────────
+  db:
+    image: postgres:15-alpine
+    container_name: ims_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-ims_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ims_password}
+      POSTGRES_DB: ${POSTGRES_DB:-ims_db}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-ims_user} -d ${POSTGRES_DB:-ims_db}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - ims_network
+
+  # ─────────────────────────────────────────────────────────
+  #  FastAPI Backend
+  # ─────────────────────────────────────────────────────────
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: ims_backend
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-ims_user}:${POSTGRES_PASSWORD:-ims_password}@db:5432/${POSTGRES_DB:-ims_db}
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8000/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    networks:
+      - ims_network
+
+  # ─────────────────────────────────────────────────────────
+  #  React Frontend
+  # ─────────────────────────────────────────────────────────
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        VITE_API_URL: ${VITE_API_URL:-http://localhost:8000}
+    container_name: ims_frontend
+    restart: unless-stopped
+    ports:
+      - "3000:80"
+    depends_on:
+      - backend
+    networks:
+      - ims_network
+
+# ─────────────────────────────────────────────────────────
+#  Named Volumes
+# ─────────────────────────────────────────────────────────
+volumes:
+  postgres_data:
+    name: ims_postgres_data
+
+# ─────────────────────────────────────────────────────────
+#  Networks
+# ─────────────────────────────────────────────────────────
+networks:
+  ims_network:
+    name: ims_network
+    driver: bridge
